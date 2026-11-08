@@ -186,7 +186,103 @@ bool test_polar_and_live_data() {
       live_layer.samples[0].datum_id != 11 ||
       live_layer.samples[1].datum_id != 12)
     return fail("invalid source replacement changed active data");
+
+  std::vector<plainroot_graph_lua_sample_v1> too_many_per_layer(
+      PLAINROOT_GRAPH_LUA_MAX_SAMPLES_PER_LAYER_V1 + 1U);
+  if (live.set_source_samples("system.cpu.percent", too_many_per_layer.data(),
+                              too_many_per_layer.size(), &error) !=
+          PLAINROOT_GRAPH_LUA_RESULT_LIMIT_EXCEEDED ||
+      !read_layer(live, 0, &live_layer) || live_layer.sample_count != 2 ||
+      live_layer.samples[0].datum_id != 11 ||
+      live_layer.samples[1].datum_id != 12)
+    return fail("per-layer limit rejection changed active source data");
   return true;
+}
+
+bool write_multi_source(const std::filesystem::path &path) {
+  std::ofstream output(path, std::ios::binary | std::ios::trunc);
+  if (!output) return false;
+  output << R"lua(return {
+  version = 1,
+  chart = 'cartesian',
+  axes = {
+    x = { scale = 'linear', min = 0, max = 50000 },
+    y = { scale = 'linear', min = 0, max = 100 },
+  },
+  layers = {
+    { id = 'first', type = 'line', data_source = 'telemetry.first' },
+    { id = 'second', type = 'line', data_source = 'telemetry.second' },
+    { id = 'third', type = 'line', data_source = 'telemetry.third' },
+  },
+}
+)lua";
+  output.close();
+  return output.good();
+}
+
+bool test_streaming_sample_limits() {
+  std::array<char, 64> template_path{};
+  std::snprintf(template_path.data(), template_path.size(),
+                "/tmp/plainroot-graph-lua-stream-%ld-XXXXXX",
+                static_cast<long>(getpid()));
+  char *created = mkdtemp(template_path.data());
+  if (created == nullptr)
+    return fail("unable to create stream limit directory");
+  const std::filesystem::path directory(created);
+  const auto path = directory / "stream.graph.lua";
+  bool ok = write_multi_source(path);
+  {
+    plainroot::graph_lua::Document document;
+    std::string error;
+    ok = ok && plainroot::graph_lua::Document::create(path.string(), document,
+                                                      &error);
+    if (!ok) {
+      std::fprintf(stderr,
+                   "graph-lua contract: create stream limit source: %s\n",
+                   error.c_str());
+    } else {
+      constexpr std::size_t kMaximumPerLayer =
+          PLAINROOT_GRAPH_LUA_MAX_SAMPLES_PER_LAYER_V1;
+      std::vector<plainroot_graph_lua_sample_v1> samples(kMaximumPerLayer);
+      for (std::size_t index = 0; index < samples.size(); ++index) {
+        samples[index] = {static_cast<double>(index),
+                          static_cast<double>(index % 100U), index + 1U, 1};
+      }
+      const auto accepted_first = document.set_source_samples(
+          "telemetry.first", samples.data(), samples.size(), &error);
+      const auto accepted_second = document.set_source_samples(
+          "telemetry.second", samples.data(), samples.size(), &error);
+      ok = accepted_first == PLAINROOT_GRAPH_LUA_RESULT_OK &&
+           accepted_second == PLAINROOT_GRAPH_LUA_RESULT_OK;
+      for (std::size_t index = 0; ok && index < 2; ++index) {
+        plainroot_graph_lua_layer_v1 layer{};
+        ok = read_layer(document, index, &layer) &&
+             layer.sample_count == kMaximumPerLayer &&
+             layer.samples[kMaximumPerLayer - 1U].datum_id ==
+                 kMaximumPerLayer;
+      }
+
+      const plainroot_graph_lua_sample_v1 extra{
+          static_cast<double>(samples.size()), 42.0, samples.size() + 1U, 1};
+      const auto rejected = document.set_source_samples(
+          "telemetry.third", &extra, 1, &error);
+      ok = ok && rejected == PLAINROOT_GRAPH_LUA_RESULT_LIMIT_EXCEEDED;
+      for (std::size_t index = 0; ok && index < document.layer_count(); ++index) {
+        plainroot_graph_lua_layer_v1 layer{};
+        const std::size_t expected_count = index < 2 ? kMaximumPerLayer : 0;
+        ok = read_layer(document, index, &layer) &&
+             layer.sample_count == expected_count;
+        if (ok && index < 2) {
+          ok = layer.samples[kMaximumPerLayer - 1U].datum_id ==
+                   kMaximumPerLayer &&
+               layer.samples[kMaximumPerLayer - 1U].y ==
+                   static_cast<double>((kMaximumPerLayer - 1U) % 100U);
+        }
+      }
+    }
+  }
+  std::filesystem::remove_all(directory);
+  return ok || fail("aggregate live-source limit is not bounded atomically");
 }
 
 bool write_source(const std::filesystem::path &path, std::string_view layer_id,
@@ -286,7 +382,7 @@ bool test_transactional_reload() {
 
 int main() {
   if (!test_cartesian_parity() || !test_polar_and_live_data() ||
-      !test_transactional_reload())
+      !test_streaming_sample_limits() || !test_transactional_reload())
     return 1;
   return 0;
 }
