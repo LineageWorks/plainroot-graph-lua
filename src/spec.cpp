@@ -349,6 +349,8 @@ bool parse_spec(const plainroot::config::DocumentView &document, Spec *spec,
         if (!parse_sample(samples.at(sample_index), candidate.chart_type,
                           &sample, error))
           return false;
+        if (candidate.chart_type == PLAINROOT_GRAPH_LUA_CHART_POLAR)
+          sample.x = static_cast<double>(sample_index);
         if (!datum_ids.insert(sample.datum_id).second) {
           set_error(error, "datum ids must be unique within each layer");
           return false;

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <numbers>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@ using namespace std::chrono_literals;
 using plainroot::graph::CartesianTransform;
 using plainroot::graph::Geometry;
 using plainroot::graph::Layer;
+using plainroot::graph::PolarSlice;
 using plainroot::graph::Scale;
 using plainroot::graph::ScaleType;
 
@@ -45,6 +47,23 @@ bool read_layer(const plainroot::graph_lua::Document &document,
   return document.layer(index, layer);
 }
 
+bool same_geometry(const Geometry &left, const Geometry &right) {
+  if (left.struct_size != right.struct_size || left.type != right.type ||
+      left.vertex_count != right.vertex_count ||
+      left.reserved != right.reserved ||
+      left.layer_id != right.layer_id || left.datum_id != right.datum_id ||
+      left.next_datum_id != right.next_datum_id ||
+      left.radius != right.radius || left.inner_radius != right.inner_radius ||
+      left.start_angle != right.start_angle ||
+      left.end_angle != right.end_angle)
+    return false;
+  for (std::size_t index = 0; index < 8; ++index) {
+    if (left.points[index] != right.points[index])
+      return false;
+  }
+  return true;
+}
+
 bool test_cartesian_parity() {
   plainroot::graph_lua::Document document;
   std::string error;
@@ -62,6 +81,8 @@ bool test_cartesian_parity() {
   x_axis.struct_size = sizeof(x_axis);
   y_axis.struct_size = sizeof(y_axis);
   if (!document.axis(0, &x_axis) || !document.axis(1, &y_axis) ||
+      x_axis.scale_type != PLAINROOT_GRAPH_SCALE_LINEAR ||
+      y_axis.scale_type != PLAINROOT_GRAPH_SCALE_LINEAR ||
       x_axis.domain_min != -6.28 || x_axis.domain_max != 6.28 ||
       y_axis.domain_min != -1.25 || y_axis.domain_max != 1.25)
     return fail("Cartesian axes were not read as declared");
@@ -96,9 +117,81 @@ bool test_cartesian_parity() {
       return fail("Lua specification samples differ from the C++ model");
   }
 
-  CartesianTransform transform{
-      Scale{ScaleType::linear, x_axis.domain_min, x_axis.domain_max, 0.0, 400.0},
-      Scale{ScaleType::linear, y_axis.domain_min, y_axis.domain_max, 300.0, 0.0}};
+  const CartesianTransform lua_transform{
+      Scale{static_cast<ScaleType>(x_axis.scale_type), x_axis.domain_min,
+            x_axis.domain_max, 0.0, 400.0},
+      Scale{static_cast<ScaleType>(y_axis.scale_type), y_axis.domain_min,
+            y_axis.domain_max, 300.0, 0.0}};
+  const CartesianTransform cpp_transform{
+      Scale{ScaleType::linear, -6.28, 6.28, 0.0, 400.0},
+      Scale{ScaleType::linear, -1.25, 1.25, 300.0, 0.0}};
+
+  std::array<double, 8> lua_x_ticks{};
+  std::array<double, 8> lua_y_ticks{};
+  std::array<double, 8> cpp_x_ticks{};
+  std::array<double, 8> cpp_y_ticks{};
+  std::uint32_t lua_x_tick_count = 0;
+  std::uint32_t lua_y_tick_count = 0;
+  std::uint32_t cpp_x_tick_count = 0;
+  std::uint32_t cpp_y_tick_count = 0;
+  if (lua_transform.x.ticks(5, lua_x_ticks, &lua_x_tick_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      lua_transform.y.ticks(5, lua_y_ticks, &lua_y_tick_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      cpp_transform.x.ticks(5, cpp_x_ticks, &cpp_x_tick_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      cpp_transform.y.ticks(5, cpp_y_ticks, &cpp_y_tick_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      lua_x_tick_count != cpp_x_tick_count ||
+      lua_y_tick_count != cpp_y_tick_count)
+    return fail("Lua and C++ axes generate different tick counts");
+  for (std::size_t index = 0; index < lua_x_tick_count; ++index) {
+    if (lua_x_ticks[index] != cpp_x_ticks[index])
+      return fail("Lua and C++ x-axis ticks differ");
+  }
+  for (std::size_t index = 0; index < lua_y_tick_count; ++index) {
+    if (lua_y_ticks[index] != cpp_y_ticks[index])
+      return fail("Lua and C++ y-axis ticks differ");
+  }
+
+  std::array<Geometry, 2> lua_axes{};
+  std::array<Geometry, 2> cpp_axes{};
+  std::uint32_t lua_axis_count = 0;
+  std::uint32_t cpp_axis_count = 0;
+  if (plainroot::graph::cartesian_axes(lua_transform, lua_axes,
+                                      &lua_axis_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      plainroot::graph::cartesian_axes(cpp_transform, cpp_axes,
+                                      &cpp_axis_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      lua_axis_count != cpp_axis_count)
+    return fail("Lua and C++ axis layouts differ");
+  for (std::size_t index = 0; index < lua_axis_count; ++index) {
+    if (!same_geometry(lua_axes[index], cpp_axes[index]))
+      return fail("Lua and C++ axis geometry differs");
+  }
+
+  std::array<Geometry, 16> lua_grid{};
+  std::array<Geometry, 16> cpp_grid{};
+  std::uint32_t lua_grid_count = 0;
+  std::uint32_t cpp_grid_count = 0;
+  if (plainroot::graph::cartesian_grid(
+          lua_transform,
+          std::span<const double>(lua_x_ticks.data(), lua_x_tick_count),
+          std::span<const double>(lua_y_ticks.data(), lua_y_tick_count), true,
+          true, lua_grid, &lua_grid_count) != PLAINROOT_GRAPH_RESULT_OK ||
+      plainroot::graph::cartesian_grid(
+          cpp_transform,
+          std::span<const double>(cpp_x_ticks.data(), cpp_x_tick_count),
+          std::span<const double>(cpp_y_ticks.data(), cpp_y_tick_count), true,
+          true, cpp_grid, &cpp_grid_count) != PLAINROOT_GRAPH_RESULT_OK ||
+      lua_grid_count != cpp_grid_count)
+    return fail("Lua and C++ grid layouts differ");
+  for (std::size_t index = 0; index < lua_grid_count; ++index) {
+    if (!same_geometry(lua_grid[index], cpp_grid[index]))
+      return fail("Lua and C++ grid geometry differs");
+  }
+
   const Layer lua_layer{sizeof(plainroot_graph_layer_v1),
                         PLAINROOT_GRAPH_LAYER_LINE,
                         7,
@@ -120,23 +213,16 @@ bool test_cartesian_parity() {
   std::uint32_t lua_count = 0;
   std::uint32_t cpp_count = 0;
   if (plainroot::graph::layout_cartesian(
-          transform, std::span<const Layer>(&lua_layer, 1), lua_geometry,
+          lua_transform, std::span<const Layer>(&lua_layer, 1), lua_geometry,
           &lua_count) != PLAINROOT_GRAPH_RESULT_OK ||
       plainroot::graph::layout_cartesian(
-          transform, std::span<const Layer>(&cpp_layer, 1), cpp_geometry,
+          cpp_transform, std::span<const Layer>(&cpp_layer, 1), cpp_geometry,
           &cpp_count) != PLAINROOT_GRAPH_RESULT_OK ||
       lua_count != cpp_count || lua_count != 4)
     return fail("Lua graph samples did not produce shared graph geometry");
   for (std::size_t index = 0; index < lua_count; ++index) {
-    if (lua_geometry[index].type != cpp_geometry[index].type ||
-        lua_geometry[index].datum_id != cpp_geometry[index].datum_id ||
-        lua_geometry[index].next_datum_id != cpp_geometry[index].next_datum_id)
-      return fail("Lua and C++ layout interaction IDs differ");
-    for (std::size_t coordinate = 0; coordinate < 8; ++coordinate) {
-      if (lua_geometry[index].points[coordinate] !=
-          cpp_geometry[index].points[coordinate])
-        return fail("Lua and C++ graph geometry differs");
-    }
+    if (!same_geometry(lua_geometry[index], cpp_geometry[index]))
+      return fail("Lua and C++ graph geometry or interaction IDs differ");
   }
   return true;
 }
@@ -152,8 +238,42 @@ bool test_polar_and_live_data() {
   plainroot_graph_lua_layer_v1 pie_layer{};
   if (pie.chart_type() != PLAINROOT_GRAPH_LUA_CHART_POLAR ||
       !read_layer(pie, 0, &pie_layer) || pie_layer.sample_count != 3 ||
+      pie_layer.type != PLAINROOT_GRAPH_LUA_LAYER_PIE ||
       pie_layer.samples[0].y != 38.0 || pie_layer.samples[2].y != 35.0)
     return fail("polar slice values were not loaded");
+
+  std::array<PolarSlice, 3> lua_slices{};
+  for (std::size_t index = 0; index < lua_slices.size(); ++index) {
+    const auto &sample = pie_layer.samples[index];
+    if (sample.valid == 0 || sample.x != static_cast<double>(index))
+      return fail("Lua polar slice ordering is incorrect");
+    lua_slices[index] = {sample.datum_id, sample.y};
+  }
+  const std::array<PolarSlice, 3> cpp_slices{{
+      {1, 38.0}, {2, 27.0}, {3, 35.0}}};
+  std::array<Geometry, 3> lua_sectors{};
+  std::array<Geometry, 3> cpp_sectors{};
+  std::uint32_t lua_sector_count = 0;
+  std::uint32_t cpp_sector_count = 0;
+  constexpr double center_x = 100.0;
+  constexpr double center_y = 80.0;
+  constexpr double inner_radius = 18.0;
+  constexpr double outer_radius = 48.0;
+  constexpr double start_angle = -std::numbers::pi / 2.0;
+  if (plainroot::graph::layout_polar(
+          9, lua_slices, center_x, center_y, inner_radius, outer_radius,
+          start_angle, lua_sectors, &lua_sector_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      plainroot::graph::layout_polar(
+          9, cpp_slices, center_x, center_y, inner_radius, outer_radius,
+          start_angle, cpp_sectors, &cpp_sector_count) !=
+          PLAINROOT_GRAPH_RESULT_OK ||
+      lua_sector_count != cpp_sector_count)
+    return fail("Lua and C++ polar layouts differ");
+  for (std::size_t index = 0; index < lua_sector_count; ++index) {
+    if (!same_geometry(lua_sectors[index], cpp_sectors[index]))
+      return fail("Lua and C++ polar geometry or datum IDs differ");
+  }
 
   plainroot::graph_lua::Document live;
   if (!plainroot::graph_lua::Document::create(
