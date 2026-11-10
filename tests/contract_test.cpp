@@ -319,6 +319,35 @@ bool test_polar_and_live_data() {
   return true;
 }
 
+bool test_runtime_axis_domain_updates() {
+  plainroot::graph_lua::Document document;
+  std::string error;
+  if (!plainroot::graph_lua::Document::create(
+          example("live-source.graph.lua").string(), document, &error)) {
+    std::fprintf(stderr, "graph-lua contract: load axis fixture: %s\n",
+                 error.c_str());
+    return false;
+  }
+  plainroot_graph_lua_axis_v1 axis{};
+  axis.struct_size = sizeof(axis);
+  if (!document.axis(1, &axis) || axis.domain_min != 0.0 ||
+      axis.domain_max != 100.0)
+    return fail("runtime axis fixture starts with its declared domain");
+
+  if (document.set_axis_domain(1, 0.0, 2500.0, &error) !=
+          PLAINROOT_GRAPH_LUA_RESULT_OK ||
+      !document.axis(1, &axis) || axis.domain_min != 0.0 ||
+      axis.domain_max != 2500.0)
+    return fail("live data can expand a declared axis domain");
+
+  if (document.set_axis_domain(1, 5.0, 5.0, &error) !=
+          PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT ||
+      !document.axis(1, &axis) || axis.domain_min != 0.0 ||
+      axis.domain_max != 2500.0)
+    return fail("an invalid runtime domain leaves the active axis unchanged");
+  return true;
+}
+
 bool write_multi_source(const std::filesystem::path &path) {
   std::ofstream output(path, std::ios::binary | std::ios::trunc);
   if (!output) return false;
@@ -502,6 +531,7 @@ bool test_transactional_reload() {
 
 int main() {
   if (!test_cartesian_parity() || !test_polar_and_live_data() ||
+      !test_runtime_axis_domain_updates() ||
       !test_streaming_sample_limits() || !test_transactional_reload())
     return 1;
   return 0;

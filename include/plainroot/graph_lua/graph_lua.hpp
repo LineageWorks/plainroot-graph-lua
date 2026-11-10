@@ -79,6 +79,16 @@ class Document final {
     return plainroot_graph_lua_document_axis_v1(handle_, index, output) ==
            PLAINROOT_GRAPH_LUA_RESULT_OK;
   }
+  plainroot_graph_lua_result_v1 set_axis_domain(
+      std::uint32_t index, double domain_min, double domain_max,
+      std::string *error = nullptr) {
+    char buffer[1024]{};
+    const auto result = plainroot_graph_lua_document_set_axis_domain_v1(
+        handle_, index, domain_min, domain_max, buffer, sizeof(buffer));
+    if (error != nullptr)
+      *error = buffer[0] == '\0' ? std::string{} : std::string(buffer);
+    return result;
+  }
   std::size_t layer_count() const noexcept {
     return plainroot_graph_lua_document_layer_count_v1(handle_);
   }

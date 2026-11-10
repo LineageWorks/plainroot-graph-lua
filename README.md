@@ -31,6 +31,12 @@ The adapter copies and validates the complete replacement before publishing
 it. A reload preserves source data when the layer ID, source ID, and layer type
 remain the same.
 
+Live consumers can update a Cartesian axis with
+`plainroot_graph_lua_document_set_axis_domain_v1()`. The runtime range is
+validated against the scale declared by the document, and invalid updates leave
+the current range unchanged. A successful Lua reload restores the domains from
+the replacement document until the host applies its next live range update.
+
 ```lua
 return {
   version = 1,

@@ -3,6 +3,7 @@
 #include <plainroot/config/config.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -247,6 +248,45 @@ plainroot_graph_lua_result_v1 plainroot_graph_lua_document_axis_v1(
   if (document->current.chart_type != PLAINROOT_GRAPH_LUA_CHART_CARTESIAN)
     return PLAINROOT_GRAPH_LUA_RESULT_NOT_FOUND;
   *axis = axis_index == 0 ? document->current.x_axis : document->current.y_axis;
+  return PLAINROOT_GRAPH_LUA_RESULT_OK;
+}
+
+plainroot_graph_lua_result_v1
+plainroot_graph_lua_document_set_axis_domain_v1(
+    plainroot_graph_lua_document *document, uint32_t axis_index,
+    double domain_min, double domain_max, char *error_buffer,
+    size_t error_buffer_size) {
+  if (document == nullptr || axis_index > 1 || !std::isfinite(domain_min) ||
+      !std::isfinite(domain_max)) {
+    copy_error(error_buffer, error_buffer_size,
+               "a document, Cartesian axis, and finite domain are required");
+    return PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT;
+  }
+  if (!on_owner_thread(document))
+    return PLAINROOT_GRAPH_LUA_RESULT_WRONG_THREAD;
+  if (document->current.chart_type != PLAINROOT_GRAPH_LUA_CHART_CARTESIAN) {
+    copy_error(error_buffer, error_buffer_size,
+               "polar charts do not have Cartesian axes");
+    return PLAINROOT_GRAPH_LUA_RESULT_NOT_FOUND;
+  }
+
+  auto &axis = axis_index == 0 ? document->current.x_axis
+                               : document->current.y_axis;
+  plainroot_graph_scale_v1 scale{sizeof(plainroot_graph_scale_v1),
+                                 axis.scale_type,
+                                 domain_min,
+                                 domain_max,
+                                 0.0,
+                                 1.0};
+  if (plainroot_graph_scale_validate_v1(&scale) !=
+      PLAINROOT_GRAPH_RESULT_OK) {
+    copy_error(error_buffer, error_buffer_size,
+               "axis domain is invalid for the declared scale");
+    return PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT;
+  }
+  axis.domain_min = domain_min;
+  axis.domain_max = domain_max;
+  copy_error(error_buffer, error_buffer_size, {});
   return PLAINROOT_GRAPH_LUA_RESULT_OK;
 }
 

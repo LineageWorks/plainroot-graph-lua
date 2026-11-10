@@ -127,6 +127,14 @@ PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
 plainroot_graph_lua_document_axis_v1(
     const plainroot_graph_lua_document *document, uint32_t axis_index,
     plainroot_graph_lua_axis_v1 *axis);
+/* Updates a Cartesian axis domain for live data. The scale type remains the
+ * one declared by the graph document. Invalid ranges leave the axis unchanged.
+ * Calls are restricted to the creating thread. */
+PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
+plainroot_graph_lua_document_set_axis_domain_v1(
+    plainroot_graph_lua_document *document, uint32_t axis_index,
+    double domain_min, double domain_max, char *error_buffer,
+    size_t error_buffer_size);
 PLAINROOT_GRAPH_LUA_API size_t
 plainroot_graph_lua_document_layer_count_v1(
     const plainroot_graph_lua_document *document);
