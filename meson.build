@@ -48,6 +48,7 @@ contract_tests = executable(
   link_with: graph_lua_library,
   include_directories: include_directories('include'),
   cpp_args: ['-DPLAINROOT_GRAPH_LUA_SOURCE_DIR="' + meson.current_source_dir() + '"'],
+  build_by_default: get_option('build_tests'),
 )
 test('graph-lua specification, data binding, and transactional reload',
      contract_tests, timeout: 15)
@@ -58,6 +59,7 @@ c_api_test = executable(
   dependencies: [config_dep, graph_dep],
   link_with: graph_lua_library,
   include_directories: include_directories('include'),
+  build_by_default: get_option('build_tests'),
 )
 test('graph-lua versioned C ABI', c_api_test)
 
