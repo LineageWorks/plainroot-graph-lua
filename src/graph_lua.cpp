@@ -31,7 +31,7 @@ using plainroot::graph_lua::detail::Spec;
 void copy_error(char *buffer, std::size_t size, std::string_view message) {
   if (buffer == nullptr || size == 0) return;
   const auto length = std::min(size - 1, message.size());
-  std::memcpy(buffer, message.data(), length);
+  if (length != 0) std::memcpy(buffer, message.data(), length);
   buffer[length] = '\0';
 }
 

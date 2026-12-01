@@ -276,6 +276,10 @@ bool test_polar_and_live_data() {
   }
 
   plainroot::graph_lua::Document live;
+  std::string truncated_path = example("live-source.graph.lua").string();
+  truncated_path.append("\0other", 6);
+  if (plainroot::graph_lua::Document::create(truncated_path, live, &error))
+    return fail("embedded NUL in a graph path loaded its prefix");
   if (!plainroot::graph_lua::Document::create(
           example("live-source.graph.lua").string(), live, &error)) {
     std::fprintf(stderr, "graph-lua contract: load live source: %s\n",
@@ -297,6 +301,11 @@ bool test_polar_and_live_data() {
       live_layer.samples[1].y != 37.0)
     return fail("valid source samples were not published");
 
+  constexpr char invalid_id[] = "system.cpu.percent\0other";
+  if (live.set_source_samples(std::string_view(invalid_id, sizeof(invalid_id) - 1),
+                              nullptr, 0, &error) != PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT ||
+      !read_layer(live, 0, &live_layer) || live_layer.sample_count != 2)
+    return fail("embedded NUL in a source identifier changed its prefix layer");
   const std::array<plainroot_graph_lua_sample_v1, 2> invalid_samples{{
       {3.0, 49.0, 9, 1}, {4.0, 51.0, 9, 1}}};
   if (live.set_source_samples("system.cpu.percent", invalid_samples.data(),

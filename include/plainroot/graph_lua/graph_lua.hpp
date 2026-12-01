@@ -36,6 +36,10 @@ class Document final {
       if (error != nullptr) *error = "output document is already initialized";
       return false;
     }
+    if (path.find('\0') != std::string_view::npos) {
+      if (error) *error = "graph path contains an embedded NUL";
+      return false;
+    }
     const std::string filename(path);
     char buffer[1024]{};
     const auto result = plainroot_graph_lua_document_create_v1(
@@ -100,6 +104,10 @@ class Document final {
       std::string_view source_id,
       const plainroot_graph_lua_sample_v1 *samples, std::size_t sample_count,
       std::string *error = nullptr) {
+    if (source_id.find('\0') != std::string_view::npos) {
+      if (error) *error = "graph source identifier contains an embedded NUL";
+      return PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT;
+    }
     const std::string id(source_id);
     char buffer[1024]{};
     const auto result = plainroot_graph_lua_document_set_source_samples_v1(
