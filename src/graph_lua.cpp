@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <new>
 #include <string>
@@ -16,6 +17,10 @@
 struct plainroot_graph_lua_document final {
   std::thread::id owner_thread = std::this_thread::get_id();
   plainroot::config::ReloadableDocument source;
+  const plainroot_core_fs_root *directory = nullptr;
+  std::string relative_path;
+  plainroot_config_load_options_v1 directory_options{};
+  uint64_t directory_generation = 0;
   plainroot::graph_lua::detail::Spec current;
   plainroot::graph_lua::detail::Spec candidate;
   std::string candidate_error;
@@ -68,6 +73,16 @@ plainroot_graph_lua_result_v1 preserve_data_sources(
   return PLAINROOT_GRAPH_LUA_RESULT_OK;
 }
 
+bool parse_candidate(const plainroot::config::DocumentView &source,
+                     const Spec &current, Spec *candidate, std::string *error) {
+  if (!plainroot::graph_lua::detail::parse_spec(source, candidate, error)) return false;
+  if (preserve_data_sources(current, candidate) != PLAINROOT_GRAPH_LUA_RESULT_OK) {
+    *error = "runtime data exceeds graph sample limits after reload";
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 extern "C" {
@@ -115,18 +130,7 @@ plainroot_graph_lua_result_v1 plainroot_graph_lua_document_create_v1(
       raw->candidate_ready = false;
       raw->candidate_rejected = false;
       raw->candidate_error.clear();
-      if (!plainroot::graph_lua::detail::parse_spec(
-              view, &raw->candidate, &raw->candidate_error)) {
-        raw->candidate_rejected = true;
-        if (validator_error != nullptr)
-          *validator_error = raw->candidate_error;
-        return false;
-      }
-      const auto preservation =
-          preserve_data_sources(raw->current, &raw->candidate);
-      if (preservation != PLAINROOT_GRAPH_LUA_RESULT_OK) {
-        raw->candidate_error =
-            "runtime data exceeds graph sample limits after reload";
+      if (!parse_candidate(view, raw->current, &raw->candidate, &raw->candidate_error)) {
         raw->candidate_rejected = true;
         if (validator_error != nullptr)
           *validator_error = raw->candidate_error;
@@ -168,6 +172,78 @@ plainroot_graph_lua_result_v1 plainroot_graph_lua_document_create_v1(
   }
 }
 
+plainroot_graph_lua_result_v1 plainroot_graph_lua_document_create_at_v1(
+    const plainroot_core_fs_root *root, const char *relative_path_utf8,
+    const plainroot_config_load_options_v1 *options,
+    plainroot_graph_lua_document **output, char *error_buffer,
+    size_t error_buffer_size) {
+  if (output != nullptr) *output = nullptr;
+  if (root == nullptr || relative_path_utf8 == nullptr ||
+      relative_path_utf8[0] == '\0' || relative_path_utf8[0] == '/' || output == nullptr ||
+      (options != nullptr && (options->struct_size < sizeof(*options) ||
+                             options->include_root_count != 0))) {
+    copy_error(error_buffer, error_buffer_size,
+               "a directory grant, relative source path and output pointer are required");
+    return PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT;
+  }
+  try {
+    auto document = std::make_unique<plainroot_graph_lua_document>();
+    document->directory = root;
+    document->relative_path = relative_path_utf8;
+    if (options != nullptr) document->directory_options = *options;
+    document->directory_options.struct_size = sizeof(document->directory_options);
+    document->directory_options.include_roots = nullptr;
+    const auto result = plainroot_graph_lua_document_reload_at_v1(
+        document.get(), error_buffer, error_buffer_size);
+    if (result == PLAINROOT_GRAPH_LUA_RESULT_OK) *output = document.release();
+    return result;
+  } catch (const std::bad_alloc &) {
+    copy_error(error_buffer, error_buffer_size, "not enough memory");
+    return PLAINROOT_GRAPH_LUA_RESULT_OUT_OF_MEMORY;
+  } catch (...) {
+    copy_error(error_buffer, error_buffer_size, "unable to create graph configuration document");
+    return PLAINROOT_GRAPH_LUA_RESULT_INTERNAL_ERROR;
+  }
+}
+
+plainroot_graph_lua_result_v1 plainroot_graph_lua_document_reload_at_v1(
+    plainroot_graph_lua_document *document, char *error_buffer,
+    size_t error_buffer_size) {
+  if (document == nullptr || document->directory == nullptr) {
+    copy_error(error_buffer, error_buffer_size, "a directory-scoped graph document is required");
+    return PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT;
+  }
+  if (!on_owner_thread(document)) return PLAINROOT_GRAPH_LUA_RESULT_WRONG_THREAD;
+
+  try {
+    plainroot_config_document *read = nullptr;
+    const auto loaded = plainroot_config_document_load_lua_at_v1(
+        document->directory, document->relative_path.c_str(),
+        &document->directory_options, &read, error_buffer, error_buffer_size);
+    if (loaded != PLAINROOT_CONFIG_RESULT_OK) return PLAINROOT_GRAPH_LUA_RESULT_CONFIG_ERROR;
+    const std::unique_ptr<plainroot_config_document, decltype(&plainroot_config_document_destroy)>
+        source(read, plainroot_config_document_destroy);
+    std::string error;
+    Spec candidate;
+    if (!parse_candidate(plainroot::config::DocumentView(source.get()),
+                         document->current, &candidate, &error)) {
+      copy_error(error_buffer, error_buffer_size, error);
+      return PLAINROOT_GRAPH_LUA_RESULT_INVALID_SPEC;
+    }
+    document->current = std::move(candidate);
+    if (document->directory_generation != std::numeric_limits<uint64_t>::max())
+      ++document->directory_generation;
+    copy_error(error_buffer, error_buffer_size, {});
+    return PLAINROOT_GRAPH_LUA_RESULT_OK;
+  } catch (const std::bad_alloc &) {
+    copy_error(error_buffer, error_buffer_size, "not enough memory");
+    return PLAINROOT_GRAPH_LUA_RESULT_OUT_OF_MEMORY;
+  } catch (...) {
+    copy_error(error_buffer, error_buffer_size, "unable to reload graph configuration document");
+    return PLAINROOT_GRAPH_LUA_RESULT_INTERNAL_ERROR;
+  }
+}
+
 int plainroot_graph_lua_document_notification_fd_v1(
     const plainroot_graph_lua_document *document) {
   return on_owner_thread(document) ? document->source.notification_fd() : -1;
@@ -186,6 +262,11 @@ plainroot_graph_lua_result_v1 plainroot_graph_lua_document_dispatch_v1(
   if (document == nullptr)
     return PLAINROOT_GRAPH_LUA_RESULT_INVALID_ARGUMENT;
   if (!on_owner_thread(document)) return PLAINROOT_GRAPH_LUA_RESULT_WRONG_THREAD;
+  if (document->directory != nullptr) {
+    if (events_dispatched != nullptr) *events_dispatched = 0;
+    copy_error(error_buffer, error_buffer_size, {});
+    return PLAINROOT_GRAPH_LUA_RESULT_OK;
+  }
 
   try {
     document->candidate_ready = false;
@@ -229,7 +310,9 @@ plainroot_graph_lua_result_v1 plainroot_graph_lua_document_dispatch_v1(
 
 uint64_t plainroot_graph_lua_document_generation_v1(
     const plainroot_graph_lua_document *document) {
-  return on_owner_thread(document) ? document->source.generation() : 0;
+  if (!on_owner_thread(document)) return 0;
+  return document->directory == nullptr ? document->source.generation()
+                                        : document->directory_generation;
 }
 
 uint32_t plainroot_graph_lua_document_chart_type_v1(

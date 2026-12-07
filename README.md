@@ -77,13 +77,20 @@ report an error and leave the prior specification and runtime data active.
 Views returned by the C API remain valid until a successful reload, a source
 sample replacement for that layer, or destruction.
 
+Bundle consumers can call `plainroot_graph_lua_document_create_at_v1()` with
+an open Core directory grant and a relative source path. Graphs and their
+includes stay within that directory. Keep the grant alive for the graph's
+lifetime and call `plainroot_graph_lua_document_reload_at_v1()` to refresh
+it explicitly. A matching graph layer keeps its compatible runtime samples
+on successful reload.
+
 The C API is versioned and uses opaque ownership. `graph_lua.hpp` supplies a
 small RAII wrapper for C++ consumers.
 
 ## Build
 
-Requires Meson, C++23, `plainroot-config >= 0.2.0`, and
-`plainroot-graph >= 0.1.0`.
+Requires Meson, C++23, `plainroot-config >= 0.3.0`,
+`plainroot-graph >= 0.1.0`, and Core 0.12.0 for the contract tests.
 
 ```sh
 meson setup builddir

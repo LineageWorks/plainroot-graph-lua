@@ -1,7 +1,7 @@
 project(
   'plainroot-graph-lua',
   ['c', 'cpp'],
-  version: '0.1.0',
+  version: '0.2.0',
   license: 'LGPL-3.0-or-later',
   license_files: ['LICENSE', 'COPYING'],
   meson_version: '>= 1.3.0',
@@ -13,8 +13,9 @@ project(
   ],
 )
 
-config_dep = dependency('plainroot-config', version: '>= 0.2.0')
+config_dep = dependency('plainroot-config', version: '>= 0.3.0')
 graph_dep = dependency('plainroot-graph', version: '>= 0.1.0')
+core_dep = dependency('plainroot-core', version: '>= 0.12.0')
 
 graph_lua_library = library(
   'plainroot-graph-lua',
@@ -44,7 +45,7 @@ install_data(
 contract_tests = executable(
   'plainroot-graph-lua-contract-tests',
   'tests/contract_test.cpp',
-  dependencies: [config_dep, graph_dep],
+  dependencies: [config_dep, graph_dep, core_dep],
   link_with: graph_lua_library,
   include_directories: include_directories('include'),
   cpp_args: ['-DPLAINROOT_GRAPH_LUA_SOURCE_DIR="' + meson.current_source_dir() + '"'],
@@ -70,5 +71,5 @@ pkg.generate(
   description: 'Bounded Lua graph specifications for PlainrootDE',
   version: meson.project_version(),
   subdirs: '.',
-  requires: ['plainroot-graph >= 0.1.0', 'plainroot-config >= 0.2.0'],
+  requires: ['plainroot-graph >= 0.1.0', 'plainroot-config >= 0.3.0'],
 )

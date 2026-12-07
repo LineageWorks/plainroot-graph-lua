@@ -106,6 +106,24 @@ plainroot_graph_lua_document_create_v1(
     plainroot_graph_lua_document **output, char *error_buffer,
     size_t error_buffer_size);
 
+/* Loads a graph and its includes beneath an open directory. Keep the root
+ * alive until the document is destroyed. Reloads are explicit in this mode.
+ * The notification fd and timeout return -1. */
+PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
+plainroot_graph_lua_document_create_at_v1(
+    const struct plainroot_core_fs_root *root, const char *relative_path_utf8,
+    const plainroot_config_load_options_v1 *options,
+    plainroot_graph_lua_document **output, char *error_buffer,
+    size_t error_buffer_size);
+
+/* Reload a directory-scoped graph on its creating thread. Compatible live
+ * samples survive successful reloads. Failed candidates leave the graph and
+ * its generation unchanged. */
+PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
+plainroot_graph_lua_document_reload_at_v1(
+    plainroot_graph_lua_document *document, char *error_buffer,
+    size_t error_buffer_size);
+
 PLAINROOT_GRAPH_LUA_API int
 plainroot_graph_lua_document_notification_fd_v1(
     const plainroot_graph_lua_document *document);

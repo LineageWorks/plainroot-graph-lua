@@ -1,3 +1,4 @@
+#include <plainroot/core/filesystem.hpp>
 #include <plainroot/graph/graph.hpp>
 #include <plainroot/graph_lua/graph_lua.hpp>
 
@@ -8,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <numbers>
 #include <span>
 #include <string>
@@ -536,12 +538,75 @@ bool test_transactional_reload() {
   return true;
 }
 
+bool test_directory_graph_reload() {
+  char pattern[] = "/tmp/plainroot-graph-bundle-XXXXXX";
+  if (::mkdtemp(pattern) == nullptr) return fail("create a private graph bundle");
+  struct Directory {
+    std::filesystem::path path;
+    ~Directory() {
+      std::error_code ignored;
+      std::filesystem::remove_all(path, ignored);
+    }
+  } directory{pattern};
+
+  const auto bundle = directory.path / "bundle";
+  const auto moved = directory.path / "original";
+  std::filesystem::create_directory(bundle);
+  std::filesystem::copy_file(example("live-source.graph.lua"), bundle / "spec.lua");
+  std::ofstream(bundle / "graph.lua") << "return include('alias.lua')\n";
+  std::filesystem::create_symlink("spec.lua", bundle / "alias.lua");
+
+  plainroot::core::filesystem::DirectoryRoot root;
+  const auto opened = root.open(bundle.native());
+  if (opened == PLAINROOT_CORE_FS_NOT_SUPPORTED) return true;
+  if (opened != PLAINROOT_CORE_FS_OK) return fail("open the graph bundle");
+  std::filesystem::rename(bundle, moved);
+  std::filesystem::create_directory(bundle);
+  std::ofstream(bundle / "graph.lua") << "return {}\n";
+
+  plainroot_graph_lua_document *raw = nullptr;
+  std::array<char, 1024> error{};
+  if (plainroot_graph_lua_document_create_at_v1(root.c_handle(), "graph.lua", nullptr,
+        &raw, error.data(), error.size()) != PLAINROOT_GRAPH_LUA_RESULT_OK)
+    return fail(error.data());
+  const std::unique_ptr<plainroot_graph_lua_document, decltype(&plainroot_graph_lua_document_destroy_v1)>
+      document(raw, plainroot_graph_lua_document_destroy_v1);
+  const plainroot_graph_lua_sample_v1 sample{2.0, 25.0, 1, 1};
+  if (plainroot_graph_lua_document_generation_v1(raw) != 1 ||
+      plainroot_graph_lua_document_notification_fd_v1(raw) != -1 ||
+      plainroot_graph_lua_document_next_timeout_ms_v1(raw) != -1 ||
+      plainroot_graph_lua_document_set_source_samples_v1(raw, "system.cpu.percent", &sample, 1,
+          error.data(), error.size()) != PLAINROOT_GRAPH_LUA_RESULT_OK)
+    return fail("publish runtime samples to the original graph");
+
+  std::ofstream(moved / "graph.lua") <<
+      "local graph = include('alias.lua'); graph.axes.x.max = 90; return graph\n";
+  if (plainroot_graph_lua_document_reload_at_v1(raw, error.data(), error.size()) !=
+      PLAINROOT_GRAPH_LUA_RESULT_OK) return fail(error.data());
+  plainroot_graph_lua_axis_v1 axis{sizeof(axis), 0, 0, 0};
+  if (plainroot_graph_lua_document_axis_v1(raw, 0, &axis) != PLAINROOT_GRAPH_LUA_RESULT_OK ||
+      axis.domain_max != 90) return fail("reload reads the new graph under the open root");
+
+  std::filesystem::rename(moved / "spec.lua", directory.path / "outside.lua");
+  std::filesystem::remove(moved / "alias.lua");
+  std::filesystem::create_symlink("../outside.lua", moved / "alias.lua");
+  if (plainroot_graph_lua_document_reload_at_v1(raw, error.data(), error.size()) !=
+      PLAINROOT_GRAPH_LUA_RESULT_CONFIG_ERROR) return fail("reject an outside graph include");
+  plainroot_graph_lua_layer_v1 layer{};
+  layer.struct_size = sizeof(layer);
+  if (plainroot_graph_lua_document_layer_v1(raw, 0, &layer) != PLAINROOT_GRAPH_LUA_RESULT_OK ||
+      plainroot_graph_lua_document_generation_v1(raw) != 2 || layer.sample_count != 1 ||
+      layer.samples[0].y != sample.y) return fail("keep the live graph and samples after rejection");
+  return true;
+}
+
 }  // namespace
 
 int main() {
   if (!test_cartesian_parity() || !test_polar_and_live_data() ||
       !test_runtime_axis_domain_updates() ||
-      !test_streaming_sample_limits() || !test_transactional_reload())
+      !test_streaming_sample_limits() || !test_transactional_reload() ||
+      !test_directory_graph_reload())
     return 1;
   return 0;
 }
