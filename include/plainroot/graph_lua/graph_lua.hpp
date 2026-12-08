@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief C++ ownership and value access for Lua graph documents.
+ */
+
 #pragma once
 
 #include <plainroot/graph_lua/graph_lua.h>

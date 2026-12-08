@@ -1,3 +1,8 @@
+/**
+ * @file
+ * @brief Loading and inspecting declarative Lua graph documents and their data bindings.
+ */
+
 #ifndef PLAINROOT_GRAPH_LUA_GRAPH_LUA_H
 #define PLAINROOT_GRAPH_LUA_GRAPH_LUA_H
 
@@ -71,7 +76,7 @@ typedef struct plainroot_graph_lua_axis_v1 {
   double domain_max;
 } plainroot_graph_lua_axis_v1;
 
-/* Sample and layer strings are borrowed. Their lifetime ends after a
+/** Sample and layer strings are borrowed. Their lifetime ends after a
  * successful reload, a source-sample replacement for that layer, or document
  * destruction. For a polar chart, `y` contains the positive slice value and
  * `x` is the slice's zero-based position. */
@@ -95,7 +100,7 @@ typedef struct plainroot_graph_lua_layer_v1 {
 
 PLAINROOT_GRAPH_LUA_API uint32_t plainroot_graph_lua_abi_version(void);
 
-/* Loads and validates one bounded .graph.lua document and watches its source
+/** Loads and validates one bounded .graph.lua document and watches its source
  * and includes. The caller dispatches watcher events on the creating thread.
  * Config's restricted Lua environment is for trusted configuration, not
  * hostile scripts. */
@@ -106,7 +111,7 @@ plainroot_graph_lua_document_create_v1(
     plainroot_graph_lua_document **output, char *error_buffer,
     size_t error_buffer_size);
 
-/* Loads a graph and its includes beneath an open directory. Keep the root
+/** Loads a graph and its includes beneath an open directory. Keep the root
  * alive until the document is destroyed. Reloads are explicit in this mode.
  * The notification fd and timeout return -1. */
 PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
@@ -116,7 +121,7 @@ plainroot_graph_lua_document_create_at_v1(
     plainroot_graph_lua_document **output, char *error_buffer,
     size_t error_buffer_size);
 
-/* Reload a directory-scoped graph on its creating thread. Compatible live
+/** Reload a directory-scoped graph on its creating thread. Compatible live
  * samples survive successful reloads. Failed candidates leave the graph and
  * its generation unchanged. */
 PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
@@ -145,7 +150,7 @@ PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
 plainroot_graph_lua_document_axis_v1(
     const plainroot_graph_lua_document *document, uint32_t axis_index,
     plainroot_graph_lua_axis_v1 *axis);
-/* Updates a Cartesian axis domain for live data. The scale type remains the
+/** Updates a Cartesian axis domain for live data. The scale type remains the
  * one declared by the graph document. Invalid ranges leave the axis unchanged.
  * Calls are restricted to the creating thread. */
 PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
@@ -161,7 +166,7 @@ plainroot_graph_lua_document_layer_v1(
     const plainroot_graph_lua_document *document, size_t layer_index,
     plainroot_graph_lua_layer_v1 *layer);
 
-/* Replaces the data for every layer bound to `data_source_id`. Input is copied
+/** Replaces the data for every layer bound to `data_source_id`. Input is copied
  * after validating the complete replacement; failure leaves all layer data
  * unchanged. Calls are restricted to the creating thread. */
 PLAINROOT_GRAPH_LUA_API plainroot_graph_lua_result_v1
